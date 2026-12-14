@@ -32,3 +32,4 @@ jobs:
           git config --local user.name "GitHub Action"
           git add status.json
           git diff --quiet && git diff --staged --quiet || (git commit -m "Atualiza status SEFAZ" && git push)
+ 
