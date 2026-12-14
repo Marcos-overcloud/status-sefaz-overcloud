@@ -1,4 +1,5 @@
 import json
+import ssl
 import urllib.request
 from datetime import datetime, timezone, timedelta
 from bs4 import BeautifulSoup
@@ -6,8 +7,15 @@ from bs4 import BeautifulSoup
 URL_NFE = "https://fazenda.gov.br"
 
 def coletar_status():
-    req = urllib.request.Request(URL_NFE, headers={'User-Agent': 'Mozilla/5.0'})
-    html = urllib.request.urlopen(req, timeout=15).read().decode('utf-8', errors='ignore')
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+
+    req = urllib.request.Request(
+        URL_NFE,
+        headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
+    )
+    html = urllib.request.urlopen(req, timeout=20, context=ctx).read().decode('utf-8', errors='ignore')
     soup = BeautifulSoup(html, 'html.parser')
     
     tabela = soup.find('table', {'class': 'tabelaListagemDados'})
@@ -19,7 +27,7 @@ def coletar_status():
             colunas = linha.find_all('td')
             if len(colunas) >= 6:
                 autorizador = colunas[0].get_text(strip=True)
-                img = colunas[5].find('img') # Coluna Status Serviço
+                img = colunas[5].find('img')
                 src = img['src'].lower() if img and img.has_attr('src') else ''
                 
                 if 'verde' in src:
