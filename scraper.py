@@ -1,21 +1,29 @@
 import json
 import ssl
 import urllib.request
+import http.cookiejar
 from datetime import datetime, timezone, timedelta
 from bs4 import BeautifulSoup
 
-URL_NFE = "https://" + "www.nfe.fazenda.gov.br/portal/disponibilidade.aspx"
+URL_NFE = "https://" + "www.nfe.fazenda.gov.br/portal/disponibilidade.aspx?versao=0.00&tipoConteudo=P2c98tUpxrI="
 
 def coletar_status():
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
 
-    req = urllib.request.Request(
-        URL_NFE,
-        headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'}
+    cj = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=ctx),
+        urllib.request.HTTPCookieProcessor(cj)
     )
-    html = urllib.request.urlopen(req, timeout=20, context=ctx).read().decode('utf-8', errors='ignore')
+    opener.addheaders = [
+        ('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'),
+        ('Accept', 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'),
+        ('Accept-Language', 'pt-BR,pt;q=0.9')
+    ]
+
+    html = opener.open(URL_NFE, timeout=25).read().decode('utf-8', errors='ignore')
     soup = BeautifulSoup(html, 'html.parser')
     
     tabela = soup.find('table', {'class': 'tabelaListagemDados'})
