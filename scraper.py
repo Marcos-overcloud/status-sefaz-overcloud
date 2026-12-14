@@ -4,7 +4,7 @@ import urllib.request
 from datetime import datetime, timezone, timedelta
 from bs4 import BeautifulSoup
 
-www.nfe.fazenda.gov.br/portal/disponibilidade.aspx
+URL_NFE = "https://" + "www.nfe.fazenda.gov.br/portal/disponibilidade.aspx"
 
 def coletar_status():
     ctx = ssl.create_default_context()
