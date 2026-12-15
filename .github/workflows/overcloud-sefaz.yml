@@ -33,6 +33,27 @@ jobs:
           python -m pip install --upgrade --disable-pip-version-check pip certifi beautifulsoup4
           python -c "import certifi; print('CA bundle:', certifi.where())"
 
+      - name: Diagnosticar cadeia SSL do Portal Nacional
+        shell: bash
+        run: |
+          set +e
+          HOST="www.nfe.fazenda.gov.br"
+          echo "=== Ambiente TLS ==="
+          date -u
+          python - <<'PY'
+          import ssl, certifi
+          print("Python OpenSSL:", ssl.OPENSSL_VERSION)
+          print("Certifi bundle:", certifi.where())
+          print("Default verify paths:", ssl.get_default_verify_paths())
+          PY
+          echo "=== Certificado apresentado pelo servidor (OpenSSL) ==="
+          timeout 25 openssl s_client -connect "${HOST}:443" -servername "${HOST}" -showcerts -verify_return_error </dev/null 2>&1 | tee tls-openssl.log
+          echo "=== Resumo do certificado folha ==="
+          timeout 25 bash -c "echo | openssl s_client -connect ${HOST}:443 -servername ${HOST} 2>/dev/null | openssl x509 -noout -subject -issuer -dates -ext subjectAltName" 2>&1 || true
+          echo "=== Teste curl com CA do sistema ==="
+          curl -Iv --connect-timeout 15 "https://${HOST}/portal/disponibilidade.aspx?versao=0.00&tipoConteudo=P2c98tUpxrI=" 2>&1 | tee tls-curl.log || true
+          echo "=== Fim do diagnóstico; examine Verify return code e issuer ==="
+
       - name: Consultar disponibilidade oficial
         run: python scraper.py
 
