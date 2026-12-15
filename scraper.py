@@ -120,7 +120,11 @@ def baixar_pagina():
     # Mantém a validação padrão de certificado TLS/SSL.
     # Usa o bundle CA atualizado do certifi no runner do GitHub Actions.
     # A validação TLS permanece habilitada; nunca desative check_hostname/verify_mode.
-    contexto = ssl.create_default_context(cafile=certifi.where())
+    # O workflow pode fornecer uma cadeia CA adicional validada a partir da
+    # cadeia oficial Let's Encrypt Root YR cross-signed by ISRG Root X1.
+    # A validação TLS e hostname continuam habilitadas.
+    ca_bundle = os.environ.get("OVERCLOUD_CA_BUNDLE", certifi.where())
+    contexto = ssl.create_default_context(cafile=ca_bundle)
     with urllib.request.urlopen(requisicao, timeout=30, context=contexto) as resposta:
         if resposta.status != 200:
             raise RuntimeError(f"Portal NF-e respondeu HTTP {resposta.status}")
