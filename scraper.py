@@ -10,7 +10,9 @@ import os
 import re
 import ssl
 import tempfile
-import urllib.request
+import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 from datetime import datetime
 from pathlib import Path
 
@@ -109,28 +111,68 @@ def coletar_status_html(html):
 
 
 def baixar_pagina():
-    requisicao = urllib.request.Request(
-        URL_NFE,
-        headers={
-            "User-Agent": "Mozilla/5.0 (compatible; OVERCLOUD-SEFAZ-Monitor/1.0)",
-            "Accept": "text/html,application/xhtml+xml",
-            "Accept-Language": "pt-BR,pt;q=0.9",
-        },
-    )
-    # Mantém a validação padrão de certificado TLS/SSL.
-    # Usa o bundle CA atualizado do certifi no runner do GitHub Actions.
-    # A validação TLS permanece habilitada; nunca desative check_hostname/verify_mode.
-    # O workflow pode fornecer uma cadeia CA adicional validada a partir da
-    # cadeia oficial Let's Encrypt Root YR cross-signed by ISRG Root X1.
-    # A validação TLS e hostname continuam habilitadas.
+    """Baixa a página com TLS validado, sessão/cookies e limite de redirects."""
     ca_bundle = os.environ.get("OVERCLOUD_CA_BUNDLE", certifi.where())
-    contexto = ssl.create_default_context(cafile=ca_bundle)
-    with urllib.request.urlopen(requisicao, timeout=30, context=contexto) as resposta:
-        if resposta.status != 200:
-            raise RuntimeError(f"Portal NF-e respondeu HTTP {resposta.status}")
-        conteudo = resposta.read()
-        charset = resposta.headers.get_content_charset() or "utf-8"
-    return conteudo.decode(charset, errors="replace")
+    sessao = requests.Session()
+    sessao.headers.update({
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/131.0.0.0 Safari/537.36"
+        ),
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
+        "Cache-Control": "no-cache",
+        "Pragma": "no-cache",
+        "Referer": "https://www.nfe.fazenda.gov.br/portal/",
+    })
+    politica_retry = Retry(
+        total=3,
+        connect=3,
+        read=3,
+        backoff_factor=1,
+        status_forcelist=(429, 500, 502, 503, 504),
+        allowed_methods=frozenset(["GET"]),
+        raise_on_status=False,
+    )
+    sessao.mount("https://", HTTPAdapter(max_retries=politica_retry))
+
+    try:
+        resposta = sessao.get(
+            URL_NFE,
+            timeout=(15, 40),
+            verify=ca_bundle,       # valida CA e hostname; nunca desativar
+            allow_redirects=True,
+        )
+    except requests.exceptions.TooManyRedirects as erro:
+        historico = getattr(erro.response, "history", []) if erro.response else []
+        destinos = [f"{r.status_code} {r.url} -> {r.headers.get('Location', '')}" for r in historico]
+        detalhe = " | ".join(destinos[-5:]) or str(erro)
+        raise RuntimeError(
+            "O portal entrou em ciclo de redirecionamento HTTP. "
+            "Nenhum dado foi publicado. Últimos redirecionamentos: " + detalhe
+        ) from erro
+    except requests.exceptions.SSLError as erro:
+        raise RuntimeError(
+            "Falha na validação TLS/SSL do portal. A validação foi mantida ativa. "
+            f"Detalhe: {erro}"
+        ) from erro
+    except requests.exceptions.RequestException as erro:
+        raise RuntimeError(f"Falha de conexão com o Portal NF-e: {erro}") from erro
+
+    if resposta.status_code != 200:
+        raise RuntimeError(
+            f"Portal NF-e respondeu HTTP {resposta.status_code}. "
+            f"URL final: {resposta.url}. "
+            f"Location: {resposta.headers.get('Location', '(não informado)')}"
+        )
+    if not resposta.text or len(resposta.text) < 500:
+        raise RuntimeError(
+            f"Resposta do portal vazia ou curta demais ({len(resposta.text)} caracteres). "
+            f"URL final: {resposta.url}"
+        )
+    print(f"Página recebida: HTTP {resposta.status_code} | {resposta.url}")
+    return resposta.text
 
 
 def salvar_atomico(resultado):
