@@ -1,0 +1,21 @@
+name: Diagnostico Agendamento GitHub
+
+on:
+  schedule:
+    - cron: "3,8,13,18,23,28,33,38,43,48,53,58 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnostico:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirmar disparo do agendamento
+        run: |
+          echo "Workflow de diagnóstico executado."
+          echo "Evento: ${{ github.event_name }}"
+          echo "Branch: ${{ github.ref_name }}"
+          echo "Commit: ${{ github.sha }}"
+          echo "Horário UTC: $(date -u '+%Y-%m-%d %H:%M:%S')"
