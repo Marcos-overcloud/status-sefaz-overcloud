@@ -15,7 +15,7 @@ concurrency:
 jobs:
   atualizar:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
 
     steps:
       - name: Baixar repositório
@@ -27,11 +27,13 @@ jobs:
         uses: actions/setup-python@v6
         with:
           python-version: "3.11"
+          cache: "pip"
 
       - name: Instalar dependências
         run: |
-          python -m pip install --upgrade --disable-pip-version-check pip certifi beautifulsoup4
-          python -c "import certifi; print('CA bundle base:', certifi.where())"
+          python -m pip install --upgrade --disable-pip-version-check pip
+          python -m pip install requests certifi beautifulsoup4 urllib3
+          python -c "import requests, certifi, bs4; print('requests:', requests.__version__); print('CA base:', certifi.where())"
 
       - name: Preparar cadeia oficial Let's Encrypt Root YR cross-signed
         shell: bash
@@ -41,46 +43,26 @@ jobs:
           BASE_CA="$(python -c 'import certifi; print(certifi.where())')"
           CUSTOM_CA="$RUNNER_TEMP/overcloud-ca-bundle.pem"
 
-          # Certificado publicado oficialmente pela Let's Encrypt.
           curl --fail --silent --show-error --location \
             --proto '=https' --tlsv1.2 \
             "https://letsencrypt.org/certs/gen-y/root-yr-by-x1.pem" \
             --output "$CERT"
 
-          # Confere identidade, emissor e validade estrutural do certificado.
           SUBJECT="$(openssl x509 -in "$CERT" -noout -subject)"
           ISSUER="$(openssl x509 -in "$CERT" -noout -issuer)"
           echo "Subject: $SUBJECT"
           echo "Issuer: $ISSUER"
-
           echo "$SUBJECT" | grep -q "Root YR"
           echo "$ISSUER" | grep -q "ISRG Root X1"
 
-          # A assinatura do cross-certificate deve encadear até uma raiz
-          # já confiável no bundle Certifi. Falha fechada se não validar.
           openssl verify -purpose any -CAfile "$BASE_CA" "$CERT"
-
-          # Acrescenta o certificado intermediário cruzado ao bundle confiável.
           cat "$BASE_CA" "$CERT" > "$CUSTOM_CA"
           echo "OVERCLOUD_CA_BUNDLE=$CUSTOM_CA" >> "$GITHUB_ENV"
-          echo "Cadeia adicional preparada e validada."
-
-      - name: Testar HTTPS da SEFAZ com cadeia adicional
-        env:
-          OVERCLOUD_CA_BUNDLE: ${{ runner.temp }}/overcloud-ca-bundle.pem
-        run: |
-          python - <<'PY'
-          import os, ssl, urllib.request
-          ca = os.environ["OVERCLOUD_CA_BUNDLE"]
-          ctx = ssl.create_default_context(cafile=ca)
-          url = "https://www.nfe.fazenda.gov.br/portal/disponibilidade.aspx?versao=0.00&tipoConteudo=P2c98tUpxrI="
-          req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 OVERCLOUD-SEFAZ-Monitor/1.0"})
-          with urllib.request.urlopen(req, timeout=30, context=ctx) as response:
-              print("HTTPS validado:", response.status)
-              print("Content-Type:", response.headers.get("Content-Type"))
-          PY
+          echo "Cadeia adicional validada e preparada."
 
       - name: Consultar disponibilidade oficial
+        env:
+          OVERCLOUD_CA_BUNDLE: ${{ runner.temp }}/overcloud-ca-bundle.pem
         run: python scraper.py
 
       - name: Publicar status.json no GitHub
