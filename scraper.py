@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 from bs4 import BeautifulSoup
+import certifi
 
 URL_NFE = (
     "https://www.nfe.fazenda.gov.br/portal/disponibilidade.aspx"
@@ -117,7 +118,9 @@ def baixar_pagina():
         },
     )
     # Mantém a validação padrão de certificado TLS/SSL.
-    contexto = ssl.create_default_context()
+    # Usa o bundle CA atualizado do certifi no runner do GitHub Actions.
+    # A validação TLS permanece habilitada; nunca desative check_hostname/verify_mode.
+    contexto = ssl.create_default_context(cafile=certifi.where())
     with urllib.request.urlopen(requisicao, timeout=30, context=contexto) as resposta:
         if resposta.status != 200:
             raise RuntimeError(f"Portal NF-e respondeu HTTP {resposta.status}")
