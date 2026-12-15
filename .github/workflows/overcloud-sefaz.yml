@@ -19,40 +19,66 @@ jobs:
 
     steps:
       - name: Baixar repositório
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           persist-credentials: true
 
       - name: Configurar Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.11"
 
       - name: Instalar dependências
         run: |
           python -m pip install --upgrade --disable-pip-version-check pip certifi beautifulsoup4
-          python -c "import certifi; print('CA bundle:', certifi.where())"
+          python -c "import certifi; print('CA bundle base:', certifi.where())"
 
-      - name: Diagnosticar cadeia SSL do Portal Nacional
+      - name: Preparar cadeia oficial Let's Encrypt Root YR cross-signed
         shell: bash
         run: |
-          set +e
-          HOST="www.nfe.fazenda.gov.br"
-          echo "=== Ambiente TLS ==="
-          date -u
+          set -euo pipefail
+          CERT="$RUNNER_TEMP/root-yr-by-x1.pem"
+          BASE_CA="$(python -c 'import certifi; print(certifi.where())')"
+          CUSTOM_CA="$RUNNER_TEMP/overcloud-ca-bundle.pem"
+
+          # Certificado publicado oficialmente pela Let's Encrypt.
+          curl --fail --silent --show-error --location \
+            --proto '=https' --tlsv1.2 \
+            "https://letsencrypt.org/certs/gen-y/root-yr-by-x1.pem" \
+            --output "$CERT"
+
+          # Confere identidade, emissor e validade estrutural do certificado.
+          SUBJECT="$(openssl x509 -in "$CERT" -noout -subject)"
+          ISSUER="$(openssl x509 -in "$CERT" -noout -issuer)"
+          echo "Subject: $SUBJECT"
+          echo "Issuer: $ISSUER"
+
+          echo "$SUBJECT" | grep -q "Root YR"
+          echo "$ISSUER" | grep -q "ISRG Root X1"
+
+          # A assinatura do cross-certificate deve encadear até uma raiz
+          # já confiável no bundle Certifi. Falha fechada se não validar.
+          openssl verify -purpose any -CAfile "$BASE_CA" "$CERT"
+
+          # Acrescenta o certificado intermediário cruzado ao bundle confiável.
+          cat "$BASE_CA" "$CERT" > "$CUSTOM_CA"
+          echo "OVERCLOUD_CA_BUNDLE=$CUSTOM_CA" >> "$GITHUB_ENV"
+          echo "Cadeia adicional preparada e validada."
+
+      - name: Testar HTTPS da SEFAZ com cadeia adicional
+        env:
+          OVERCLOUD_CA_BUNDLE: ${{ runner.temp }}/overcloud-ca-bundle.pem
+        run: |
           python - <<'PY'
-          import ssl, certifi
-          print("Python OpenSSL:", ssl.OPENSSL_VERSION)
-          print("Certifi bundle:", certifi.where())
-          print("Default verify paths:", ssl.get_default_verify_paths())
+          import os, ssl, urllib.request
+          ca = os.environ["OVERCLOUD_CA_BUNDLE"]
+          ctx = ssl.create_default_context(cafile=ca)
+          url = "https://www.nfe.fazenda.gov.br/portal/disponibilidade.aspx?versao=0.00&tipoConteudo=P2c98tUpxrI="
+          req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 OVERCLOUD-SEFAZ-Monitor/1.0"})
+          with urllib.request.urlopen(req, timeout=30, context=ctx) as response:
+              print("HTTPS validado:", response.status)
+              print("Content-Type:", response.headers.get("Content-Type"))
           PY
-          echo "=== Certificado apresentado pelo servidor (OpenSSL) ==="
-          timeout 25 openssl s_client -connect "${HOST}:443" -servername "${HOST}" -showcerts -verify_return_error </dev/null 2>&1 | tee tls-openssl.log
-          echo "=== Resumo do certificado folha ==="
-          timeout 25 bash -c "echo | openssl s_client -connect ${HOST}:443 -servername ${HOST} 2>/dev/null | openssl x509 -noout -subject -issuer -dates -ext subjectAltName" 2>&1 || true
-          echo "=== Teste curl com CA do sistema ==="
-          curl -Iv --connect-timeout 15 "https://${HOST}/portal/disponibilidade.aspx?versao=0.00&tipoConteudo=P2c98tUpxrI=" 2>&1 | tee tls-curl.log || true
-          echo "=== Fim do diagnóstico; examine Verify return code e issuer ==="
 
       - name: Consultar disponibilidade oficial
         run: python scraper.py
