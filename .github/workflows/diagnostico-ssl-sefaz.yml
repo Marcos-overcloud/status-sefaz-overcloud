@@ -1,0 +1,68 @@
+name: Diagnostico SSL SEFAZ
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnostico:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Preparar ambiente
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Instalar certifi
+        run: |
+          python -m pip install --upgrade pip certifi
+          python -c "import certifi; print('CA bundle:', certifi.where())"
+
+      - name: Testar certificados e conexao HTTPS (sem executar scraper)
+        shell: bash
+        run: |
+          set +e
+          HOST="www.nfe.fazenda.gov.br"
+          URL="https://${HOST}/portal/disponibilidade.aspx?versao=0.00&tipoConteudo=P2c98tUpxrI="
+
+          echo "===== 1. VERSOES E CAMINHOS DE CERTIFICADOS ====="
+          date -u
+          python - <<'PY'
+          import ssl, certifi, sys
+          print("Python:", sys.version)
+          print("OpenSSL:", ssl.OPENSSL_VERSION)
+          print("Certifi:", certifi.where())
+          print("Default verify paths:", ssl.get_default_verify_paths())
+          PY
+
+          echo "===== 2. TESTE PYTHON COM CERTIFI ====="
+          python - <<'PY'
+          import urllib.request, ssl, certifi, traceback
+          url = "https://www.nfe.fazenda.gov.br/portal/disponibilidade.aspx?versao=0.00&tipoConteudo=P2c98tUpxrI="
+          ctx = ssl.create_default_context(cafile=certifi.where())
+          req = urllib.request.Request(url, headers={"User-Agent":"Mozilla/5.0 OVERCLOUD-SEFAZ-Diagnostic"})
+          try:
+              with urllib.request.urlopen(req, timeout=25, context=ctx) as response:
+                  print("PYTHON_CERTIFI_OK", response.status, response.geturl())
+                  print("Content-Type:", response.headers.get("Content-Type"))
+          except Exception as exc:
+              print("PYTHON_CERTIFI_FAILED:", repr(exc))
+              traceback.print_exc()
+          PY
+
+          echo "===== 3. CADEIA APRESENTADA PELO SERVIDOR ====="
+          timeout 20 openssl s_client -connect "${HOST}:443" -servername "${HOST}" -showcerts -verify 10 </dev/null 2>&1 || true
+
+          echo "===== 4. RESUMO DO CERTIFICADO FOLHA ====="
+          timeout 20 bash -c "echo | openssl s_client -connect ${HOST}:443 -servername ${HOST} 2>/dev/null | openssl x509 -noout -subject -issuer -dates -ext subjectAltName" 2>&1 || true
+
+          echo "===== 5. TESTE CURL COM CA DO SISTEMA ====="
+          curl -Iv --connect-timeout 15 --max-time 25 "${URL}" 2>&1 || true
+
+          echo "===== DIAGNOSTICO CONCLUIDO — NENHUM SCRAPER FOI EXECUTADO ====="
+          exit 0
