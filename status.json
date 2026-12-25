@@ -1,5 +1,5 @@
 {
-  "atualizado_em": "25/12/2026 04:02:40",
+  "atualizado_em": "25/12/2026 11:38:24",
   "nfe": {
     "AM": "verde",
     "BA": "verde",
@@ -10,7 +10,7 @@
     "PE": "verde",
     "PR": "verde",
     "RS": "verde",
-    "SP": "verde",
+    "SP": "vermelho",
     "SVAN": "verde",
     "SVRS": "verde",
     "SVC-AN": "verde",
